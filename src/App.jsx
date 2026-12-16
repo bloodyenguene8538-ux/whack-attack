@@ -1,0 +1,288 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Volume2, VolumeX, RotateCcw, Play, Pause, Trophy, Clock3, Zap, Home } from 'lucide-react';
+
+const ROUND_SECONDS = 30;
+const HOLES = 9;
+
+function randomInt(max) {
+  return Math.floor(Math.random() * max);
+}
+
+function App() {
+  const [screen, setScreen] = useState('home');
+  const [timeLeft, setTimeLeft] = useState(ROUND_SECONDS);
+  const [score, setScore] = useState(0);
+  const [best, setBest] = useState(() => Number(localStorage.getItem('whack-attack-best') || 0));
+  const [combo, setCombo] = useState(0);
+  const [soundOn, setSoundOn] = useState(true);
+  const [targets, setTargets] = useState([]);
+  const [lastHit, setLastHit] = useState(null);
+  const [difficulty, setDifficulty] = useState(1);
+  const [countdown, setCountdown] = useState(3);
+  const [pausedFrom, setPausedFrom] = useState('playing');
+  const audioRef = useRef(null);
+  const spawnRef = useRef(null);
+  const timerRef = useRef(null);
+  const countdownRef = useRef(null);
+  const roundToken = useRef(0);
+  const scoreRef = useRef(0);
+
+  useEffect(() => { scoreRef.current = score; }, [score]);
+
+  const playTone = useCallback((frequency = 440, duration = 0.08, type = 'sine') => {
+    if (!soundOn) return;
+    try {
+      const AudioContext = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContext) return;
+      if (!audioRef.current) audioRef.current = new AudioContext();
+      const ctx = audioRef.current;
+      if (ctx.state === 'suspended') ctx.resume();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(frequency, ctx.currentTime);
+      gain.gain.setValueAtTime(0.11, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + duration);
+    } catch {
+      // Audio is optional; gameplay works without it.
+    }
+  }, [soundOn]);
+
+  const clearGameTimers = useCallback(() => {
+    window.clearInterval(spawnRef.current);
+    window.clearInterval(timerRef.current);
+    window.clearInterval(countdownRef.current);
+  }, []);
+
+  const finishGame = useCallback(() => {
+    clearGameTimers();
+    setTargets([]);
+    setScreen('over');
+    setBest(previous => {
+      const next = Math.max(previous, scoreRef.current);
+      localStorage.setItem('whack-attack-best', String(next));
+      return next;
+    });
+    playTone(220, 0.28, 'triangle');
+  }, [clearGameTimers, playTone]);
+
+  const spawnTarget = useCallback(() => {
+    setTargets(current => {
+      const aged = current
+        .map(t => ({ ...t, life: t.life - 1 }))
+        .filter(t => t.life > 0);
+      const available = Array.from({ length: HOLES }, (_, i) => i)
+        .filter(i => !aged.some(t => t.hole === i));
+      if (!available.length) return aged;
+
+      const burstChance = Math.min(0.65, 0.15 + difficulty * 0.055);
+      const spawnCount = available.length >= 2 && Math.random() < burstChance ? 2 : 1;
+      const bombChance = Math.min(0.45, 0.22 + difficulty * 0.025);
+      const life = Math.max(2, 4 - Math.floor(difficulty / 3));
+      const pool = [...available];
+      const nextTargets = [];
+
+      for (let i = 0; i < spawnCount && pool.length > 0; i += 1) {
+        const pickIndex = randomInt(pool.length);
+        const [hole] = pool.splice(pickIndex, 1);
+        const type = Math.random() < bombChance ? 'bomb' : 'mole';
+        nextTargets.push({ id: `${Date.now()}-${i}-${Math.random()}`, hole, type, life });
+      }
+
+      return [...aged, ...nextTargets];
+    });
+  }, [difficulty]);
+
+  const startRound = useCallback(() => {
+    clearGameTimers();
+    roundToken.current += 1;
+    setScore(0);
+    setCombo(0);
+    setTimeLeft(ROUND_SECONDS);
+    setDifficulty(1);
+    setTargets([]);
+    setLastHit(null);
+    setCountdown(3);
+    setScreen('countdown');
+    playTone(520, 0.08);
+    countdownRef.current = window.setInterval(() => {
+      setCountdown(value => {
+        if (value <= 1) {
+          window.clearInterval(countdownRef.current);
+          setScreen('playing');
+          playTone(760, 0.12);
+          return 0;
+        }
+        playTone(520, 0.07);
+        return value - 1;
+      });
+    }, 700);
+  }, [clearGameTimers, playTone]);
+
+  useEffect(() => {
+    if (screen !== 'playing') return undefined;
+    timerRef.current = window.setInterval(() => {
+      setTimeLeft(value => {
+        if (value <= 1) {
+          window.clearInterval(timerRef.current);
+          setTimeout(() => finishGame(), 0);
+          return 0;
+        }
+        return value - 1;
+      });
+    }, 1000);
+    spawnRef.current = window.setInterval(spawnTarget, Math.max(260, 620 - difficulty * 36));
+    return () => {
+      window.clearInterval(timerRef.current);
+      window.clearInterval(spawnRef.current);
+    };
+  }, [screen, difficulty, finishGame, spawnTarget]);
+
+  useEffect(() => {
+    if (screen === 'playing') setDifficulty(1 + Math.floor((ROUND_SECONDS - timeLeft) / 3));
+  }, [timeLeft, screen]);
+
+  useEffect(() => () => clearGameTimers(), [clearGameTimers]);
+
+  const hitTarget = (target) => {
+    if (screen !== 'playing') return;
+    setTargets(current => current.filter(t => t.id !== target.id));
+    setLastHit({ hole: target.hole, type: target.type, key: Date.now() });
+    window.setTimeout(() => setLastHit(null), 420);
+    if (target.type === 'bomb') {
+      setScore(value => Math.max(0, value - 10));
+      setCombo(0);
+      playTone(110, 0.2, 'sawtooth');
+    } else {
+      setCombo(value => value + 1);
+      setScore(value => value + 10 + (combo >= 2 ? 5 : 0));
+      playTone(620 + Math.min(combo, 8) * 45, 0.07, 'triangle');
+    }
+  };
+
+  const pauseGame = () => {
+    if (screen === 'playing') {
+      setPausedFrom('playing');
+      setScreen('paused');
+      clearGameTimers();
+    }
+  };
+
+  const resumeGame = () => {
+    setScreen('playing');
+  };
+
+  const goHome = () => {
+    clearGameTimers();
+    setTargets([]);
+    setScreen('home');
+  };
+
+  const currentTargets = targets.reduce((acc, target) => {
+    acc[target.hole] = target;
+    return acc;
+  }, {});
+
+  return (
+    <main className="page-shell">
+      <div className="ambient ambient-one" /><div className="ambient ambient-two" />
+      <header className="topbar">
+        <button className="brand" onClick={goHome} aria-label="Go to home">
+          <span className="brand-icon">🔨</span><span>WHACK<span className="brand-accent">ATTACK!</span></span>
+        </button>
+        <div className="top-actions">
+          <div className="best-pill"><Trophy size={17} fill="currentColor" /> BEST <b>{best}</b></div>
+          <button className="icon-button" onClick={() => setSoundOn(v => !v)} aria-label={soundOn ? 'Mute sound' : 'Enable sound'}>
+            {soundOn ? <Volume2 size={20} /> : <VolumeX size={20} />}
+          </button>
+        </div>
+      </header>
+
+      {screen === 'home' && (
+        <section className="home-screen panel">
+          <div className="hero-copy">
+            <div className="eyebrow"><span className="eyebrow-dot" /> QUICK ARCADE FUN</div>
+            <h1>READY, SET,<br /><span>WHACK!</span></h1>
+            <p className="lead">Those cheeky moles are popping up everywhere. Can you catch them all?</p>
+            <div className="howto">
+              <div className="howto-item"><span className="howto-emoji">👆</span><span><b>Tap the moles</b><small>+10 points per hit</small></span></div>
+              <div className="howto-item"><span className="howto-emoji">💣</span><span><b>Avoid the bombs</b><small>−10 points if you hit one</small></span></div>
+              <div className="howto-item"><span className="howto-emoji">⚡</span><span><b>Build your combo</b><small>Bonus points for streaks</small></span></div>
+            </div>
+            <button className="primary-button" onClick={startRound}><Play size={21} fill="currentColor" /> PLAY NOW</button>
+            <p className="tiny-note"><Clock3 size={14} /> 30 seconds · 3 × 3 board · Progressive difficulty</p>
+          </div>
+          <div className="hero-art">
+            <div className="sunburst" />
+            <div className="floating-star star-a">✦</div><div className="floating-star star-b">✧</div>
+            <div className="hero-mole">🐹</div>
+            <div className="speech-bubble">Catch me<br />if you can!</div>
+            <div className="hero-ground"><span>🌱</span><span>🌼</span><span>🌱</span></div>
+          </div>
+        </section>
+      )}
+
+      {(screen === 'countdown' || screen === 'playing' || screen === 'paused') && (
+        <section className="game-screen">
+          <div className="game-heading">
+            <div><div className="eyebrow">ARCADE MODE</div><h2>{screen === 'paused' ? 'TAKE A BREATHER' : 'WHACK THOSE MOLES!'}</h2></div>
+            <button className="small-ghost" onClick={goHome}><Home size={16} /> EXIT</button>
+          </div>
+          <div className="hud">
+            <div className="hud-card score-card"><span>SCORE</span><b>{score}</b></div>
+            <div className={`hud-card timer-card ${timeLeft <= 10 ? 'urgent' : ''}`}><span>TIME LEFT</span><b><Clock3 size={20} /> 00:{String(timeLeft).padStart(2, '0')}</b></div>
+            <div className="hud-card combo-card"><span>COMBO</span><b><Zap size={20} fill="currentColor" /> x{combo}</b></div>
+          </div>
+          <div className="board-wrap">
+            <div className="board-label"><span>🌿 MOLE MEADOW</span><span>LEVEL {Math.ceil(difficulty / 2)}</span></div>
+            <div className="game-board">
+              {Array.from({ length: HOLES }, (_, hole) => {
+                const target = currentTargets[hole];
+                const hit = lastHit?.hole === hole;
+                return (
+                  <button key={hole} className={`hole ${target ? 'occupied' : ''} ${hit ? 'just-hit' : ''}`} onClick={() => target && hitTarget(target)} aria-label={target ? (target.type === 'bomb' ? 'Hit bomb' : 'Whack mole') : 'Empty hole'}>
+                    <span className="hole-shadow" />
+                    <span className="hole-rim" />
+                    {target && <span className={`character ${target.type === 'bomb' ? 'bomb' : 'mole'}`}>{target.type === 'bomb' ? '💣' : <><span className="mole-ears">●　●</span><span className="mole-face">🐹</span></>}</span>}
+                    {hit && <span className="hit-pop">{lastHit.type === 'bomb' ? 'BOOM!' : 'BONK!'}</span>}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="board-grass"><span>🌱</span><span>🍄</span><span>🌱</span><span>🌼</span><span>🌱</span></div>
+          </div>
+          <div className="game-footer">
+            <span>👀 Keep your eyes peeled!</span>
+            <button className="pause-button" onClick={pauseGame}><Pause size={17} fill="currentColor" /> PAUSE</button>
+          </div>
+          {screen === 'countdown' && <div className="overlay"><div className="countdown-number">{countdown || 'GO!'}</div><p>GET READY!</p></div>}
+          {screen === 'paused' && <div className="overlay"><div className="modal-card"><div className="modal-emoji">⏸️</div><h2>PAUSED</h2><p>Take your time. The moles can wait.</p><button className="primary-button" onClick={resumeGame}><Play size={18} fill="currentColor" /> RESUME</button><button className="text-button" onClick={startRound}><RotateCcw size={15} /> RESTART ROUND</button></div></div>}
+        </section>
+      )}
+
+      {screen === 'over' && (
+        <section className="result-screen panel">
+          <div className="result-confetti">✦　✧　✦　✧　✦</div>
+          <div className="result-emoji">{score >= best && score > 0 ? '🏆' : '🐹'}</div>
+          <div className="eyebrow">TIME'S UP!</div>
+          <h1>{score >= best && score > 0 ? 'NEW HIGH SCORE!' : 'NICE WHACKING!'}</h1>
+          <p className="lead">The moles are heading back underground...</p>
+          <div className="result-stats">
+            <div><span>YOUR SCORE</span><b>{score}</b></div>
+            <div><span>BEST SCORE</span><b>{best}</b></div>
+            <div><span>FINAL COMBO</span><b>{combo}×</b></div>
+          </div>
+          <button className="primary-button" onClick={startRound}><RotateCcw size={19} /> PLAY AGAIN</button>
+          <button className="text-button" onClick={goHome}><Home size={16} /> BACK TO HOME</button>
+        </section>
+      )}
+      <footer className="footer"><span>MADE FOR FUN</span><span>WHACK ATTACK! <b>© 2026</b></span><span>STAY QUICK ⚡</span></footer>
+    </main>
+  );
+}
+
+export default App;
