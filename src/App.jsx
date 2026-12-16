@@ -7,16 +7,36 @@ const MAX_LEADERBOARD = 10;
 const LEADERBOARD_KEY = 'whack-attack-leaderboard';
 const PLAYER_NAME_KEY = 'whack-attack-player-name';
 
+const DEFAULT_LEADERBOARD = [
+  { id: 'default-1', name: 'MightyMole', score: 220, mode: 'hard', createdAt: 1 },
+  { id: 'default-2', name: 'WhackWizard', score: 195, mode: 'hard', createdAt: 2 },
+  { id: 'default-3', name: 'BombDodger', score: 170, mode: 'medium', createdAt: 3 },
+  { id: 'default-4', name: 'HammerHero', score: 150, mode: 'medium', createdAt: 4 },
+  { id: 'default-5', name: 'QuickPaws', score: 130, mode: 'medium', createdAt: 5 },
+  { id: 'default-6', name: 'MeadowAce', score: 110, mode: 'hard', createdAt: 6 },
+  { id: 'default-7', name: 'SunnyTap', score: 90, mode: 'easy', createdAt: 7 },
+  { id: 'default-8', name: 'BurrowBoss', score: 75, mode: 'medium', createdAt: 8 },
+  { id: 'default-9', name: 'CloverKid', score: 55, mode: 'easy', createdAt: 9 },
+  { id: 'default-10', name: 'SleepyHamster', score: 40, mode: 'easy', createdAt: 10 }
+];
+
+function normalizeLeaderboard(entries) {
+  return [...entries]
+    .filter(entry => entry && typeof entry.name === 'string' && Number.isFinite(entry.score))
+    .sort((a, b) => b.score - a.score || (a.createdAt || 0) - (b.createdAt || 0))
+    .slice(0, MAX_LEADERBOARD);
+}
+
 function loadLeaderboard() {
   try {
     const raw = JSON.parse(localStorage.getItem(LEADERBOARD_KEY) || '[]');
-    if (!Array.isArray(raw)) return [];
-    return raw
-      .filter(entry => entry && typeof entry.name === 'string' && Number.isFinite(entry.score))
-      .sort((a, b) => b.score - a.score || (a.createdAt || 0) - (b.createdAt || 0))
-      .slice(0, MAX_LEADERBOARD);
+    const saved = Array.isArray(raw) ? normalizeLeaderboard(raw) : [];
+    if (saved.length >= MAX_LEADERBOARD) return saved;
+    const savedIds = new Set(saved.map(entry => entry.id));
+    const fillers = DEFAULT_LEADERBOARD.filter(entry => !savedIds.has(entry.id));
+    return normalizeLeaderboard([...saved, ...fillers]);
   } catch {
-    return [];
+    return DEFAULT_LEADERBOARD;
   }
 }
 
@@ -327,9 +347,7 @@ function App() {
     localStorage.setItem(PLAYER_NAME_KEY, newEntry.name);
     setPlayerName(newEntry.name);
     setLeaderboard(current => {
-      const updated = [...current, newEntry]
-        .sort((a, b) => b.score - a.score || (a.createdAt || 0) - (b.createdAt || 0))
-        .slice(0, MAX_LEADERBOARD);
+      const updated = normalizeLeaderboard([...current, newEntry]);
       localStorage.setItem(LEADERBOARD_KEY, JSON.stringify(updated));
       return updated;
     });
