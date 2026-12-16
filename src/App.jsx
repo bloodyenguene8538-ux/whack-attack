@@ -43,6 +43,7 @@ function loadLeaderboard() {
 const DIFFICULTY_MODES = {
   easy: {
     label: 'EASY',
+    tagline: '🐢 Chill pace · Fewer bombs (−5 pts)',
     baseInterval: 820,
     intervalStep: 26,
     minInterval: 440,
@@ -58,6 +59,7 @@ const DIFFICULTY_MODES = {
   },
   medium: {
     label: 'MEDIUM',
+    tagline: '⚡ Arcade pace · Watch for bombs (−10 pts)',
     baseInterval: 660,
     intervalStep: 30,
     minInterval: 320,
@@ -73,6 +75,7 @@ const DIFFICULTY_MODES = {
   },
   hard: {
     label: 'HARD',
+    tagline: '🔥 Turbo speed · Bomb storm (−15 pts)',
     baseInterval: 540,
     intervalStep: 34,
     minInterval: 230,
@@ -153,6 +156,7 @@ function App() {
   const [soundOn, setSoundOn] = useState(true);
   const [targets, setTargets] = useState([]);
   const [lastHit, setLastHit] = useState(null);
+  const [boardShake, setBoardShake] = useState(false);
   const [difficulty, setDifficulty] = useState(1);
   const [mode, setMode] = useState('medium');
   const [countdown, setCountdown] = useState(3);
@@ -166,6 +170,8 @@ function App() {
   const spawnRef = useRef(null);
   const timerRef = useRef(null);
   const countdownRef = useRef(null);
+  const hitClearRef = useRef(null);
+  const shakeClearRef = useRef(null);
   const roundToken = useRef(0);
   const scoreRef = useRef(0);
 
@@ -198,6 +204,8 @@ function App() {
     window.clearInterval(spawnRef.current);
     window.clearInterval(timerRef.current);
     window.clearInterval(countdownRef.current);
+    window.clearTimeout(hitClearRef.current);
+    window.clearTimeout(shakeClearRef.current);
   }, []);
 
   const finishGame = useCallback(() => {
@@ -300,17 +308,31 @@ function App() {
   const hitTarget = (target) => {
     if (screen !== 'playing') return;
     setTargets(current => current.filter(t => t.id !== target.id));
-    setLastHit({ hole: target.hole, type: target.type, key: Date.now() });
-    window.setTimeout(() => setLastHit(null), 420);
+    window.clearTimeout(hitClearRef.current);
+
     if (target.type === 'bomb') {
       setScore(value => Math.max(0, value - modeConfig.bombPenalty));
       setCombo(0);
+      setLastHit({ hole: target.hole, type: 'bomb', label: `BOOM! −${modeConfig.bombPenalty}`, key: Date.now() });
+      setBoardShake(true);
+      window.clearTimeout(shakeClearRef.current);
+      shakeClearRef.current = window.setTimeout(() => setBoardShake(false), 360);
       playTone(110, 0.2, 'sawtooth');
     } else {
-      setCombo(value => value + 1);
-      setScore(value => value + 10 + (combo >= 2 ? 5 : 0));
+      const gained = 10 + (combo >= 2 ? 5 : 0);
+      const nextCombo = combo + 1;
+      setCombo(nextCombo);
+      setScore(value => value + gained);
+      setLastHit({
+        hole: target.hole,
+        type: 'mole',
+        label: nextCombo >= 3 ? `+${gained} ⚡` : `BONK! +${gained}`,
+        key: Date.now()
+      });
       playTone(620 + Math.min(combo, 8) * 45, 0.07, 'triangle');
     }
+
+    hitClearRef.current = window.setTimeout(() => setLastHit(null), 460);
   };
 
   const pauseGame = () => {
@@ -390,10 +412,14 @@ function App() {
               <div className="howto-item"><span className="howto-emoji">⚡</span><span><b>Build your combo</b><small>Bonus points for streaks</small></span></div>
             </div>
             <div className="difficulty-wrap">
-              <span className="difficulty-label">DIFFICULTY</span>
+              <span className="difficulty-label">CHOOSE YOUR SPEED</span>
               <DifficultyBar value={mode} onChange={setMode} />
+              <p className="difficulty-tagline">{modeConfig.tagline}</p>
             </div>
-            <button className="primary-button" onClick={startRound}><Play size={21} fill="currentColor" /> PLAY NOW</button>
+            <div className="home-cta-row">
+              <button className="primary-button" onClick={startRound}><Play size={21} fill="currentColor" /> PLAY NOW</button>
+              <button type="button" className="secondary-button" onClick={() => setScreen('leaderboard')}><Trophy size={18} /> TOP 10</button>
+            </div>
             <p className="tiny-note"><Clock3 size={14} /> 30 seconds · 3 × 3 board · Progressive difficulty</p>
           </div>
           <div className="hero-art">
@@ -415,10 +441,16 @@ function App() {
           <div className="hud">
             <div className="hud-card score-card"><span>SCORE</span><b>{score}</b></div>
             <div className={`hud-card timer-card ${timeLeft <= 10 ? 'urgent' : ''}`}><span>TIME LEFT</span><b><Clock3 size={20} /> 00:{String(timeLeft).padStart(2, '0')}</b></div>
-            <div className="hud-card combo-card"><span>COMBO</span><b><Zap size={20} fill="currentColor" /> x{combo}</b></div>
+            <div className={`hud-card combo-card ${combo >= 3 ? 'hot' : ''}`}><span>{combo >= 3 ? 'STREAK +5 BONUS!' : 'COMBO'}</span><b><Zap size={20} fill="currentColor" /> x{combo}</b></div>
           </div>
-          <div className="board-wrap">
+          <div className={`board-wrap ${boardShake ? 'shake' : ''}`}>
             <div className="board-label"><span>🌿 MOLE MEADOW</span><span>{modeConfig.label} · LEVEL {Math.ceil(difficulty / 2)}</span></div>
+            <div className="time-bar" aria-hidden="true">
+              <div
+                className={`time-bar-fill ${timeLeft <= 10 ? 'urgent' : ''}`}
+                style={{ width: `${(timeLeft / ROUND_SECONDS) * 100}%` }}
+              />
+            </div>
             <div className="game-board">
               {Array.from({ length: HOLES }, (_, hole) => {
                 const target = currentTargets[hole];
@@ -428,7 +460,7 @@ function App() {
                     <span className="hole-shadow" />
                     <span className="hole-rim" />
                     {target && <span className={`character ${target.type === 'bomb' ? 'bomb' : 'mole'}`}>{target.type === 'bomb' ? '💣' : <><span className="mole-ears">●　●</span><span className="mole-face">🐹</span></>}</span>}
-                    {hit && <span className="hit-pop">{lastHit.type === 'bomb' ? 'BOOM!' : 'BONK!'}</span>}
+                    {hit && <span key={lastHit.key} className={`hit-pop ${lastHit.type}`}>{lastHit.label}</span>}
                   </button>
                 );
               })}
