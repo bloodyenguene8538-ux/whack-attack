@@ -4,6 +4,72 @@ import { Volume2, VolumeX, RotateCcw, Play, Pause, Trophy, Clock3, Zap, Home } f
 const ROUND_SECONDS = 30;
 const HOLES = 9;
 
+const DIFFICULTY_MODES = {
+  easy: {
+    label: 'EASY',
+    baseInterval: 820,
+    intervalStep: 26,
+    minInterval: 440,
+    baseBomb: 0.10,
+    bombStep: 0.012,
+    maxBomb: 0.22,
+    baseBurst: 0.0,
+    burstStep: 0.02,
+    maxBurst: 0.20,
+    baseLife: 5,
+    minLife: 3,
+    bombPenalty: 5
+  },
+  medium: {
+    label: 'MEDIUM',
+    baseInterval: 660,
+    intervalStep: 30,
+    minInterval: 320,
+    baseBomb: 0.18,
+    bombStep: 0.02,
+    maxBomb: 0.36,
+    baseBurst: 0.10,
+    burstStep: 0.045,
+    maxBurst: 0.48,
+    baseLife: 4,
+    minLife: 2,
+    bombPenalty: 10
+  },
+  hard: {
+    label: 'HARD',
+    baseInterval: 540,
+    intervalStep: 34,
+    minInterval: 230,
+    baseBomb: 0.26,
+    bombStep: 0.028,
+    maxBomb: 0.50,
+    baseBurst: 0.22,
+    burstStep: 0.055,
+    maxBurst: 0.72,
+    baseLife: 3,
+    minLife: 2,
+    bombPenalty: 15
+  }
+};
+
+function DifficultyBar({ value, onChange }) {
+  return (
+    <div className="difficulty-bar" role="group" aria-label="Select difficulty">
+      {Object.entries(DIFFICULTY_MODES).map(([key, cfg]) => (
+        <button
+          key={key}
+          type="button"
+          className={`difficulty-option ${key} ${value === key ? 'active' : ''}`}
+          onClick={() => onChange(key)}
+          aria-pressed={value === key}
+        >
+          {cfg.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function randomInt(max) {
   return Math.floor(Math.random() * max);
 }
@@ -18,7 +84,9 @@ function App() {
   const [targets, setTargets] = useState([]);
   const [lastHit, setLastHit] = useState(null);
   const [difficulty, setDifficulty] = useState(1);
+  const [mode, setMode] = useState('medium');
   const [countdown, setCountdown] = useState(3);
+  const modeConfig = DIFFICULTY_MODES[mode];
   const [pausedFrom, setPausedFrom] = useState('playing');
   const audioRef = useRef(null);
   const spawnRef = useRef(null);
@@ -79,10 +147,10 @@ function App() {
         .filter(i => !aged.some(t => t.hole === i));
       if (!available.length) return aged;
 
-      const burstChance = Math.min(0.65, 0.15 + difficulty * 0.055);
+      const burstChance = Math.min(modeConfig.maxBurst, modeConfig.baseBurst + difficulty * modeConfig.burstStep);
       const spawnCount = available.length >= 2 && Math.random() < burstChance ? 2 : 1;
-      const bombChance = Math.min(0.45, 0.22 + difficulty * 0.025);
-      const life = Math.max(2, 4 - Math.floor(difficulty / 3));
+      const bombChance = Math.min(modeConfig.maxBomb, modeConfig.baseBomb + difficulty * modeConfig.bombStep);
+      const life = Math.max(modeConfig.minLife, modeConfig.baseLife - Math.floor(difficulty / 3));
       const pool = [...available];
       const nextTargets = [];
 
@@ -95,7 +163,7 @@ function App() {
 
       return [...aged, ...nextTargets];
     });
-  }, [difficulty]);
+  }, [difficulty, modeConfig]);
 
   const startRound = useCallback(() => {
     clearGameTimers();
@@ -135,12 +203,15 @@ function App() {
         return value - 1;
       });
     }, 1000);
-    spawnRef.current = window.setInterval(spawnTarget, Math.max(260, 620 - difficulty * 36));
+    spawnRef.current = window.setInterval(
+      spawnTarget,
+      Math.max(modeConfig.minInterval, modeConfig.baseInterval - difficulty * modeConfig.intervalStep)
+    );
     return () => {
       window.clearInterval(timerRef.current);
       window.clearInterval(spawnRef.current);
     };
-  }, [screen, difficulty, finishGame, spawnTarget]);
+  }, [screen, difficulty, modeConfig, finishGame, spawnTarget]);
 
   useEffect(() => {
     if (screen === 'playing') setDifficulty(1 + Math.floor((ROUND_SECONDS - timeLeft) / 3));
@@ -154,7 +225,7 @@ function App() {
     setLastHit({ hole: target.hole, type: target.type, key: Date.now() });
     window.setTimeout(() => setLastHit(null), 420);
     if (target.type === 'bomb') {
-      setScore(value => Math.max(0, value - 10));
+      setScore(value => Math.max(0, value - modeConfig.bombPenalty));
       setCombo(0);
       playTone(110, 0.2, 'sawtooth');
     } else {
@@ -210,8 +281,12 @@ function App() {
             <p className="lead">Those cheeky moles are popping up everywhere. Can you catch them all?</p>
             <div className="howto">
               <div className="howto-item"><span className="howto-emoji">👆</span><span><b>Tap the moles</b><small>+10 points per hit</small></span></div>
-              <div className="howto-item"><span className="howto-emoji">💣</span><span><b>Avoid the bombs</b><small>−10 points if you hit one</small></span></div>
+              <div className="howto-item"><span className="howto-emoji">💣</span><span><b>Avoid the bombs</b><small>−{modeConfig.bombPenalty} points if you hit one</small></span></div>
               <div className="howto-item"><span className="howto-emoji">⚡</span><span><b>Build your combo</b><small>Bonus points for streaks</small></span></div>
+            </div>
+            <div className="difficulty-wrap">
+              <span className="difficulty-label">DIFFICULTY</span>
+              <DifficultyBar value={mode} onChange={setMode} />
             </div>
             <button className="primary-button" onClick={startRound}><Play size={21} fill="currentColor" /> PLAY NOW</button>
             <p className="tiny-note"><Clock3 size={14} /> 30 seconds · 3 × 3 board · Progressive difficulty</p>
@@ -238,7 +313,7 @@ function App() {
             <div className="hud-card combo-card"><span>COMBO</span><b><Zap size={20} fill="currentColor" /> x{combo}</b></div>
           </div>
           <div className="board-wrap">
-            <div className="board-label"><span>🌿 MOLE MEADOW</span><span>LEVEL {Math.ceil(difficulty / 2)}</span></div>
+            <div className="board-label"><span>🌿 MOLE MEADOW</span><span>{modeConfig.label} · LEVEL {Math.ceil(difficulty / 2)}</span></div>
             <div className="game-board">
               {Array.from({ length: HOLES }, (_, hole) => {
                 const target = currentTargets[hole];
@@ -275,6 +350,9 @@ function App() {
             <div><span>YOUR SCORE</span><b>{score}</b></div>
             <div><span>BEST SCORE</span><b>{best}</b></div>
             <div><span>FINAL COMBO</span><b>{combo}×</b></div>
+          </div>
+          <div className="difficulty-wrap result-difficulty">
+            <DifficultyBar value={mode} onChange={setMode} />
           </div>
           <button className="primary-button" onClick={startRound}><RotateCcw size={19} /> PLAY AGAIN</button>
           <button className="text-button" onClick={goHome}><Home size={16} /> BACK TO HOME</button>

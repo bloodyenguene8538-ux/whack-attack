@@ -5,7 +5,8 @@ A cute cartoon-mole arcade game built with React + Vite.
 ## Features
 - 30-second arcade rounds
 - 3×3 whack-a-mole board
-- Bombs deduct 10 points
+- Easy, Medium, and Hard difficulty modes
+- Bombs deduct 5 / 10 / 15 points (Easy / Medium / Hard)
 - Moles award 10 points, with a +5 combo bonus
 - Progressive difficulty: targets spawn faster and stay for less time
 - Countdown, pause, restart, game-over screen
