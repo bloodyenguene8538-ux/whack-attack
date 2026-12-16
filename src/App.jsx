@@ -3,6 +3,22 @@ import { Volume2, VolumeX, RotateCcw, Play, Pause, Trophy, Clock3, Zap, Home } f
 
 const ROUND_SECONDS = 30;
 const HOLES = 9;
+const MAX_LEADERBOARD = 10;
+const LEADERBOARD_KEY = 'whack-attack-leaderboard';
+const PLAYER_NAME_KEY = 'whack-attack-player-name';
+
+function loadLeaderboard() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(LEADERBOARD_KEY) || '[]');
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .filter(entry => entry && typeof entry.name === 'string' && Number.isFinite(entry.score))
+      .sort((a, b) => b.score - a.score || (a.createdAt || 0) - (b.createdAt || 0))
+      .slice(0, MAX_LEADERBOARD);
+  } catch {
+    return [];
+  }
+}
 
 const DIFFICULTY_MODES = {
   easy: {
@@ -70,6 +86,40 @@ function DifficultyBar({ value, onChange }) {
   );
 }
 
+function Leaderboard({ entries, highlightId }) {
+  const rankBadge = index => {
+    if (index === 0) return '🥇';
+    if (index === 1) return '🥈';
+    if (index === 2) return '🥉';
+    return `#${index + 1}`;
+  };
+
+  return (
+    <div className="leaderboard-card">
+      <div className="leaderboard-header">
+        <span><Trophy size={15} fill="currentColor" /> TOP 10 LEADERBOARD</span>
+        <span>SCORE</span>
+      </div>
+      {entries.length === 0 ? (
+        <p className="leaderboard-empty">No scores yet. Finish a round and add your name!</p>
+      ) : (
+        <ol className="leaderboard-list">
+          {entries.map((entry, index) => (
+            <li key={entry.id} className={`leaderboard-row ${entry.id === highlightId ? 'highlight' : ''}`}>
+              <span className="lb-rank">{rankBadge(index)}</span>
+              <span className="lb-name">{entry.name}</span>
+              <span className={`lb-mode ${entry.mode || 'medium'}`}>
+                {DIFFICULTY_MODES[entry.mode]?.label || 'MEDIUM'}
+              </span>
+              <b className="lb-score">{entry.score}</b>
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
 function randomInt(max) {
   return Math.floor(Math.random() * max);
 }
@@ -86,6 +136,10 @@ function App() {
   const [difficulty, setDifficulty] = useState(1);
   const [mode, setMode] = useState('medium');
   const [countdown, setCountdown] = useState(3);
+  const [leaderboard, setLeaderboard] = useState(loadLeaderboard);
+  const [playerName, setPlayerName] = useState(() => localStorage.getItem(PLAYER_NAME_KEY) || '');
+  const [scoreSaved, setScoreSaved] = useState(false);
+  const [savedEntryId, setSavedEntryId] = useState(null);
   const modeConfig = DIFFICULTY_MODES[mode];
   const [pausedFrom, setPausedFrom] = useState('playing');
   const audioRef = useRef(null);
@@ -129,6 +183,8 @@ function App() {
   const finishGame = useCallback(() => {
     clearGameTimers();
     setTargets([]);
+    setScoreSaved(false);
+    setSavedEntryId(null);
     setScreen('over');
     setBest(previous => {
       const next = Math.max(previous, scoreRef.current);
@@ -174,6 +230,8 @@ function App() {
     setDifficulty(1);
     setTargets([]);
     setLastHit(null);
+    setScoreSaved(false);
+    setSavedEntryId(null);
     setCountdown(3);
     setScreen('countdown');
     playTone(520, 0.08);
@@ -253,6 +311,33 @@ function App() {
     setScreen('home');
   };
 
+  const saveScoreToLeaderboard = (event) => {
+    event.preventDefault();
+    const trimmed = playerName.trim();
+    if (!trimmed || scoreSaved) return;
+
+    const newEntry = {
+      id: `${Date.now()}-${Math.random()}`,
+      name: trimmed.slice(0, 20),
+      score,
+      mode,
+      createdAt: Date.now()
+    };
+
+    localStorage.setItem(PLAYER_NAME_KEY, newEntry.name);
+    setPlayerName(newEntry.name);
+    setLeaderboard(current => {
+      const updated = [...current, newEntry]
+        .sort((a, b) => b.score - a.score || (a.createdAt || 0) - (b.createdAt || 0))
+        .slice(0, MAX_LEADERBOARD);
+      localStorage.setItem(LEADERBOARD_KEY, JSON.stringify(updated));
+      return updated;
+    });
+    setScoreSaved(true);
+    setSavedEntryId(newEntry.id);
+    playTone(760, 0.12, 'triangle');
+  };
+
   const currentTargets = targets.reduce((acc, target) => {
     acc[target.hole] = target;
     return acc;
@@ -266,7 +351,9 @@ function App() {
           <span className="brand-icon">🔨</span><span>WHACK<span className="brand-accent">ATTACK!</span></span>
         </button>
         <div className="top-actions">
-          <div className="best-pill"><Trophy size={17} fill="currentColor" /> BEST <b>{best}</b></div>
+          <button type="button" className="best-pill best-button" onClick={() => { clearGameTimers(); setTargets([]); setScreen('leaderboard'); }}>
+            <Trophy size={17} fill="currentColor" /> TOP 10 · BEST <b>{best}</b>
+          </button>
           <button className="icon-button" onClick={() => setSoundOn(v => !v)} aria-label={soundOn ? 'Mute sound' : 'Enable sound'}>
             {soundOn ? <Volume2 size={20} /> : <VolumeX size={20} />}
           </button>
@@ -351,10 +438,46 @@ function App() {
             <div><span>BEST SCORE</span><b>{best}</b></div>
             <div><span>FINAL COMBO</span><b>{combo}×</b></div>
           </div>
+          {!scoreSaved ? (
+            <form className="name-form" onSubmit={saveScoreToLeaderboard}>
+              <label htmlFor="player-name-input" className="name-form-label">ENTER YOUR NAME FOR THE LEADERBOARD</label>
+              <div className="name-form-row">
+                <input
+                  id="player-name-input"
+                  type="text"
+                  maxLength={20}
+                  value={playerName}
+                  onChange={e => setPlayerName(e.target.value)}
+                  placeholder="Your name..."
+                  autoFocus
+                />
+                <button type="submit" className="save-score-button" disabled={!playerName.trim()}>SAVE SCORE</button>
+              </div>
+            </form>
+          ) : (
+            <p className="saved-banner">
+              {leaderboard.some(entry => entry.id === savedEntryId)
+                ? `Added ${playerName} to the Top 10!`
+                : `Saved ${playerName}'s score (outside the Top 10 this round).`}
+            </p>
+          )}
+          <Leaderboard entries={leaderboard} highlightId={savedEntryId} />
           <div className="difficulty-wrap result-difficulty">
             <DifficultyBar value={mode} onChange={setMode} />
           </div>
           <button className="primary-button" onClick={startRound}><RotateCcw size={19} /> PLAY AGAIN</button>
+          <button className="text-button" onClick={goHome}><Home size={16} /> BACK TO HOME</button>
+        </section>
+      )}
+
+      {screen === 'leaderboard' && (
+        <section className="result-screen panel">
+          <div className="result-emoji">🏆</div>
+          <div className="eyebrow">HALL OF FAME</div>
+          <h1>TOP 10 PLAYERS</h1>
+          <p className="lead">Fastest hands in Mole Meadow.</p>
+          <Leaderboard entries={leaderboard} highlightId={savedEntryId} />
+          <button className="primary-button" onClick={startRound}><Play size={19} fill="currentColor" /> PLAY NOW</button>
           <button className="text-button" onClick={goHome}><Home size={16} /> BACK TO HOME</button>
         </section>
       )}

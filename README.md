@@ -10,7 +10,7 @@ A cute cartoon-mole arcade game built with React + Vite.
 - Moles award 10 points, with a +5 combo bonus
 - Progressive difficulty: targets spawn faster and stay for less time
 - Countdown, pause, restart, game-over screen
-- Best score saved in browser LocalStorage
+- Best score and Top 10 leaderboard (with player name prompt after each round) saved in browser LocalStorage
 - Optional sound effects using the Web Audio API
 - Responsive layout for desktop and mobile
 
